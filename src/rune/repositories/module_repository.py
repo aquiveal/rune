@@ -1,3 +1,6 @@
+# src/rune/repositories/module_repository.py
+"""Persist project module registrations in Git config format."""
+
 from pathlib import Path
 
 from rune.repositories import git_repository
@@ -7,47 +10,50 @@ __all__ = ["add_module", "list_modules", "remove_module"]
 
 
 def _get_modules_path(root_dir: Path) -> Path:
+    """Return the module registry file path for a project root."""
     return root_dir / ".runemodules"
 
 
 def list_modules(root_dir: Path) -> list[ModuleSchema]:
+    """Read all valid module registrations from a project's Git config."""
     path = _get_modules_path(root_dir)
     if not path.exists():
         return []
-
-    try:
-        # We use git config --list to parse the .runemodules file
-        result = git_repository.run_git(["config", "--file", str(path), "--list"])
-    except Exception:  # noqa: BLE001
-        return []
-
-    modules_dict = {}
-    for line in result.stdout.strip().split("\n"):
-        if not line:
-            continue
-        key, value = line.split("=", 1)
-        if key.startswith("runemodule."):
-            parts = key.split(".")
-            if len(parts) >= 3:
-                mod_id = ".".join(parts[1:-1])
-                prop = parts[-1]
-                if mod_id not in modules_dict:
-                    modules_dict[mod_id] = {"name": mod_id}
-                modules_dict[mod_id][prop] = value
-
+    modules_dict: dict[str, dict[str, str]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("[module ") and line.endswith("]"):
+            mod_id = line[8:-1].strip('"')
+            modules_dict[mod_id] = {"name": mod_id}
+        elif "=" in line and modules_dict:
+            prop, value = (part.strip() for part in line.split("=", 1))
+            modules_dict[mod_id][prop] = value
     return [
-        ModuleSchema(**m) for m in modules_dict.values() if "url" in m and "path" in m
+        ModuleSchema(
+            name=values["name"],
+            url=values["url"],
+            path=values["path"],
+            cache=values.get("cache"),
+        )
+        for values in modules_dict.values()
+        if "url" in values and "path" in values
     ]
 
 
-def add_module(root_dir: Path, module: ModuleSchema):
+def add_module(root_dir: Path, module: ModuleSchema) -> None:
+    """Add or replace a registration while preserving other sections."""
     path = _get_modules_path(root_dir)
-    section = f"runemodule.{module.name}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    section = f'module."{module.name}"'
     git_repository.unset_config_section(section, path)
     git_repository.set_config(f"{section}.url", module.url, path)
     git_repository.set_config(f"{section}.path", module.path, path)
+    if module.cache is not None:
+        git_repository.set_config(f"{section}.cache", module.cache, path)
 
 
-def remove_module(root_dir: Path, module_name: str):
-    path = _get_modules_path(root_dir)
-    git_repository.unset_config_section(f"runemodule.{module_name}", path)
+def remove_module(root_dir: Path, module_name: str) -> None:
+    """Remove one registration by its section name."""
+    git_repository.unset_config_section(
+        f'module."{module_name}"', _get_modules_path(root_dir)
+    )

@@ -1,3 +1,6 @@
+# src/rune/schemas/module_schema.py
+"""Module registry schema and URL-derived metadata."""
+
 from pydantic import BaseModel
 
 from rune.utils.url import is_git, is_site
@@ -6,32 +9,39 @@ __all__ = ["ModuleSchema"]
 
 
 class ModuleSchema(BaseModel):
+    """Describe a registered module and its workspace-relative destination."""
+
     name: str
     url: str
     path: str
+    cache: str | None = None
 
     @property
     def specific_url(self) -> str:
         clean_url = self.url.strip()
-        return clean_url.split(" ")[0] if " " in clean_url else clean_url
+        return clean_url.split(" ", 1)[0] if " " in clean_url else clean_url
 
     @property
     def base_url(self) -> str:
+        if self.cache is not None:
+            return self.url.strip()
         clean_url = self.url.strip()
         if " " in clean_url:
-            return clean_url.split(" ")[1]
+            return clean_url.split(" ", 1)[1]
         if "/tree/" in clean_url:
-            return clean_url.split("/tree/")[0]
+            return clean_url.split("/tree/", 1)[0]
         return clean_url
 
     @property
-    def source_path(self) -> str:
+    def resolved_cache(self) -> str:
+        """Return explicit checkout-relative cache path or legacy URL path."""
+        if self.cache is not None:
+            return self.cache
         if "/tree/" in self.specific_url:
-            parts = self.specific_url.split("/tree/")
-            if len(parts) > 1:
-                path_parts = parts[1].split("/", 1)
-                if len(path_parts) > 1:
-                    return path_parts[1]
+            _, branch_path = self.specific_url.split("/tree/", 1)
+            path_parts = branch_path.split("/", 1)
+            if len(path_parts) > 1:
+                return path_parts[1]
         return ""
 
     @property
